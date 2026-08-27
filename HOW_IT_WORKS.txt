@@ -1,0 +1,776 @@
+===============================================================================
+                    LANGUAGE BOT - HOW IT WORKS
+        A plain-language guide to the whole program, file by file
+                        (jargon table at the very end)
+===============================================================================
+
+Written for you to read later. Anything in *italics-looking words* that sounds
+technical is explained in the JARGON TABLE at the bottom. When you hit a word
+you don't know, jump there.
+
+
+-------------------------------------------------------------------------------
+CONTENTS
+-------------------------------------------------------------------------------
+  PART 1 - What this thing is, in one paragraph
+  PART 2 - The big picture (one program wearing two hats)
+  PART 3 - The life of the app, step by step
+            3a. Starting it up
+            3b. First run: linking your phone
+            3c. Onboarding: describing your persona
+            3d. The first hello ("kickoff")
+            3e. A normal chat message, start to finish  <-- the heart of it
+            3f. Vocabulary: how words get remembered and resurface
+            3g. Memory: how the bot remembers you without exploding
+            3h. Correct & Translate buttons
+            3i. Burst texting (multiple bubbles)
+  PART 4 - Where your data lives
+  PART 5 - Every file, what it does, and how it does it
+  PART 6 - How to run it
+  PART 7 - JARGON TABLE (all the technical words, defined)
+
+
+===============================================================================
+PART 1 - WHAT THIS THING IS, IN ONE PARAGRAPH
+===============================================================================
+
+It is a private language-learning texting buddy. A made-up character (the
+"persona", e.g. a friend named ハルカ) texts you on Telegram entirely in the
+language you are learning, pitched to your level. It gently fixes your mistakes,
+quietly notices words you stumble on and brings them back later so you actually
+learn them, and remembers durable facts about you over time. You never configure
+anything inside the chat itself - all the knobs and all the data live in a
+separate desktop control-panel window on your Mac. Everything runs and is stored
+on your own machine. The ONLY thing that leaves your computer is the text of your
+conversation, which is sent to Claude (the AI) to generate replies.
+
+
+===============================================================================
+PART 2 - THE BIG PICTURE (ONE PROGRAM WEARING TWO HATS)
+===============================================================================
+
+When you launch the app, ONE program starts, but it does two jobs at once:
+
+   HAT 1: The Telegram bot.
+          Listens for messages you send from the Telegram app on your phone,
+          and texts back as the persona.
+
+   HAT 2: The control panel (a desktop window on your Mac).
+          Where you set things up and look at / edit your data: settings,
+          saved vocabulary, the bot's memory, and the chat history.
+
+Both hats share the same brain and the same filing cabinet:
+   - The "brain" is Claude, reached over the internet through Claude's *API*.
+   - The "filing cabinet" is a single local database file on your disk.
+
+Why one program and not two? Because it's simpler and safer. If the bot and the
+panel were separate programs they could both try to scribble in the filing
+cabinet at the same moment and corrupt it. Being one program lets us use a single
+"talking stick" (see *lock* in the jargon table) so only one thing writes at a
+time.
+
+A hard rule of the design: you CANNOT change settings or view data through the
+Telegram chat. The chat is only for chatting. All control happens in the panel.
+
+
+===============================================================================
+PART 3 - THE LIFE OF THE APP, STEP BY STEP
+===============================================================================
+
+-------------------------------------------------------------------------------
+3a. STARTING IT UP
+-------------------------------------------------------------------------------
+You run one command in the Terminal (see PART 6). Here is what happens inside,
+in order:
+
+  1. It reads your secrets from a hidden file called ".env" - your Telegram bot
+     *token* and your Claude *API key*. If either is missing it stops
+     immediately and tells you, instead of failing weirdly later.
+
+  2. It opens (or creates) the local database file and makes sure all the tables
+     exist. Safe to run every time - if they already exist, nothing happens.
+
+  3. It creates the "Claude connection" object (the thing that knows how to ask
+     Claude for replies).
+
+  4. It builds the Telegram listener and starts the desktop panel window.
+
+  5. The Telegram listener starts "*polling*" - repeatedly asking Telegram's
+     servers "any new messages for me?" in the background, while the panel
+     window stays open and responsive.
+
+From here the program just waits: for you to message the bot, or to click things
+in the panel.
+
+-------------------------------------------------------------------------------
+3b. FIRST RUN: LINKING YOUR PHONE
+-------------------------------------------------------------------------------
+There's a quirk of Telegram: a bot is NOT allowed to text you first. You have to
+say hello to it first. So the first-run flow is:
+
+  1. The panel window shows "Step 1 - link Telegram" and a spinner that says
+     "Waiting for your first message...".
+
+  2. You open Telegram on your phone, find your bot, and tap "Start" (or send it
+     anything at all).
+
+  3. The bot receives that first contact and silently records your personal chat
+     ID (the number Telegram uses to identify your conversation). It does NOT
+     reply - Telegram is chat-only, and you haven't set anything up yet.
+
+  4. The panel is quietly checking the database every 1.5 seconds. The moment it
+     sees that someone has linked, it automatically moves on to the setup form.
+
+That's the whole trick: you contact the bot so it learns your address, and the
+panel watches for that to happen.
+
+-------------------------------------------------------------------------------
+3c. ONBOARDING: DESCRIBING YOUR PERSONA
+-------------------------------------------------------------------------------
+Now the panel shows a setup form. You fill in things like:
+
+   - Target language (e.g. Japanese) and your native language (e.g. English)
+   - Your level (e.g. B1-B2) and free-text notes about what you can/can't handle
+   - How mistakes should be corrected (gentle "recast", explicit "tutor", or off)
+   - The persona: name, personality, texting style, your relationship to them
+
+When you click "Finish setup", the program saves all of this and marks you as
+"onboarded". These settings become the instructions Claude is given every time
+it speaks as the persona.
+
+-------------------------------------------------------------------------------
+3d. THE FIRST HELLO ("KICKOFF")
+-------------------------------------------------------------------------------
+Right after setup, the persona needs to break the ice - but remember, Claude only
+speaks when given a message to react to. So the program uses a small trick: it
+feeds Claude a fake, invisible message that just says "[START]". The persona's
+instructions say: "if you receive exactly [START], the user just finished setup
+and hasn't spoken yet - open the conversation yourself with a warm greeting."
+
+Claude then produces an opening text, and it's sent to your phone. To you it just
+looks like your new friend texted you first. The "[START]" is never shown to you.
+
+-------------------------------------------------------------------------------
+3e. A NORMAL CHAT MESSAGE, START TO FINISH   <-- THE HEART OF IT
+-------------------------------------------------------------------------------
+This is the core loop, called the "pipeline". Say you text the bot in Japanese.
+Here is every step, in order:
+
+  1. RECEIVE. The Telegram listener wakes up with your message. It confirms you
+     exist in the database and that you're onboarded. If your message is blank or
+     starts with "/" (a command), it's ignored - this bot has no commands.
+
+  2. SHOW "TYPING...". It immediately tells Telegram to show the typing dots, so
+     it feels alive while Claude thinks.
+
+  3. TAKE THE TALKING STICK. It grabs the *lock* so nothing else can write to the
+     database mid-turn. Everything from here to step 9 happens with the stick
+     held.
+
+  4. GATHER CONTEXT. It pulls together everything Claude needs to reply well:
+        - your settings (persona, language, level, correction style);
+        - a few vocabulary words that are "due" for review (see 3f);
+        - the durable profile of you (long-term memory, see 3g);
+        - recent conversation summaries (medium-term memory);
+        - the last ~20 raw messages of the conversation (short-term memory).
+
+  5. BUILD THE INSTRUCTIONS. All of that is assembled into one big instruction
+     sheet (the "*system prompt*") that tells Claude who to be, who you are, how
+     to speak, how to correct you, which words to try to work in, and what shape
+     the answer must take.
+
+  6. ASK CLAUDE. It sends the instruction sheet plus the recent messages to
+     Claude over the internet and waits for the reply.
+
+  7. GET A STRUCTURED REPLY. Claude doesn't just return loose text. It returns a
+     tidy, machine-readable package (see *structured output*) with two parts:
+        - "messages": a list of 1-3 short chat bubbles (the actual reply); and
+        - "vocab": a list of any words you fumbled this turn, each with a note.
+
+  8. SAVE THE EXCHANGE. Your message and the persona's reply are both written
+     into the database as the newest entries in the conversation.
+
+  9. UPDATE VOCABULARY. Any words Claude flagged get filed for later review, and
+     any "due" words it just used are pushed further out in the review schedule
+     (using them counts as a review). Then the talking stick is released.
+
+ 10. SEND THE BUBBLES. The reply is sent to your phone as separate texts with
+     realistic typing pauses between them (see 3i).
+
+ 11. TIDY UP IN THE BACKGROUND. After the reply is already on its way, the
+     program quietly checks whether the conversation has gotten long and, if so,
+     compresses the oldest part into memory (see 3g). This happens off to the
+     side so it never slows down your reply.
+
+If anything goes wrong talking to Claude, NOTHING is saved (your turn isn't half-
+recorded), and the bot sends a small "something went wrong, try again" note.
+
+-------------------------------------------------------------------------------
+3f. VOCABULARY: HOW WORDS GET REMEMBERED AND RESURFACE
+-------------------------------------------------------------------------------
+This is a classic "*spaced repetition*" system, but it runs invisibly.
+
+  - CATCHING WORDS. Every time Claude replies (step 7 above), it also reports any
+    words you stumbled on. Those get saved with a review date.
+
+  - THE SCHEDULE. Each word has a "stage". The gaps between reviews grow as you
+    succeed: 1 day, then 3, 7, 16, 35, 70 days. A brand-new fumbled word is due
+    again tomorrow.
+
+  - RESURFACING. When a word's review date arrives, the program slips it into the
+    instructions for the next reply and asks the persona to work it into the
+    conversation naturally (never as a vocabulary drill). The moment it's used
+    that way, the word advances to the next, longer stage.
+
+  - FORGETTING RESETS IT. If you fumble a word again, it drops back to stage 1 -
+    so you'll see it sooner. This is how "words you no longer know" get more
+    practice automatically.
+
+  - YOUR CONTROL. In the panel's Vocab tab you can add words by hand, edit their
+    notes, "Reset" a word (put it back to stage 1), or delete it entirely.
+
+-------------------------------------------------------------------------------
+3g. MEMORY: HOW THE BOT REMEMBERS YOU WITHOUT EXPLODING
+-------------------------------------------------------------------------------
+A conversation can't be replayed to Claude forever - it would get huge, slow, and
+expensive. So memory is kept in three tiers, from short to long term:
+
+  TIER 1 - THE RECENT BUFFER (short-term).
+     The raw, word-for-word last stretch of messages. Only the last ~20 are
+     replayed to Claude each turn.
+
+  TIER 2 - SESSION SUMMARIES (medium-term).
+     Short 2-3 sentence recaps of older stretches of chat. The newest 5 are kept.
+
+  TIER 3 - THE PROFILE (long-term).
+     A compact list of durable facts about you - name, job, where you live, your
+     goals, ongoing situations. Small talk is not kept here.
+
+HOW IT COMPRESSES ("compaction"):
+When the raw buffer grows past ~30 messages, the program takes the OLDEST ~10 of
+them and hands them to a cheaper, faster Claude model with a special instruction
+(internally called "Prompt B"). That model returns:
+     (a) a 2-3 sentence summary of that chunk (becomes a new Tier-2 summary), and
+     (b) a fresh, complete version of your Tier-3 profile (it merges in new facts
+         and corrects changed ones - it does NOT keep both the old and new value).
+Then those 10 raw messages are deleted, and only the newest 5 summaries are kept.
+
+HOW STALE FACTS GET DROPPED:
+There is no special machinery for this. Because the profile is rewritten in full
+each time (not just added to), the model is simply told to correct facts that
+changed and drop ones that are clearly no longer relevant. Old, irrelevant facts
+naturally fall away over successive rewrites. You can also just edit the profile
+by hand in the panel's Memory tab - it's the source of truth.
+
+-------------------------------------------------------------------------------
+3h. CORRECT & TRANSLATE BUTTONS
+-------------------------------------------------------------------------------
+In the panel's History tab you see the whole conversation. On each message there
+is a button:
+
+  - On YOUR messages: "Correct" - asks Claude for brief, kind feedback (in your
+    native language) on what you wrote, and shows it in a pop-up.
+
+  - On the PERSONA'S messages: "Translate" - shows a natural translation into
+    your native language in a pop-up.
+
+These are one-off helpers. Their results appear ONLY in the panel - they never
+show up in your Telegram chat, so they don't pollute the immersion. As a bonus,
+any key words they surface are also filed into your vocabulary.
+
+-------------------------------------------------------------------------------
+3i. BURST TEXTING (MULTIPLE BUBBLES)
+-------------------------------------------------------------------------------
+Real people don't always send one tidy paragraph - they fire off "haha", then
+"wait", then a longer thought. The persona does this too: Claude returns its
+reply as a list of 1-3 short bubbles. The program sends each one as a SEPARATE
+Telegram message, showing the typing dots and pausing between them for a length
+that's proportional to how long the bubble is (short pause for "haha", longer for
+a full sentence), capped so it never drags. There's a safety limit of 4 bubbles.
+
+
+===============================================================================
+PART 4 - WHERE YOUR DATA LIVES
+===============================================================================
+
+Everything is in ONE file on your Mac:
+
+     data/languagebot.sqlite
+
+It's a *SQLite* database - basically a whole small database inside a single file.
+Inside it are four "tables" (think: spreadsheets):
+
+   users     - one row per person. Holds your chat ID, whether you're onboarded,
+               your settings (as JSON text), and your Tier-3 profile.
+   messages  - the raw conversation, one row per message (Tier-1 buffer).
+   summaries - the Tier-2 session summaries.
+   vocab     - your vocabulary words, each with its review stage and next date.
+
+To peek at all of it in plain text at any time, there's a read-only viewer:
+
+     python inspect_db.py
+
+That prints your settings, counts, full history, summaries, and vocab to the
+screen. It only reads, never changes anything, so it's safe to run while the app
+is running.
+
+Your secrets (the two keys) are NOT in the database - they're in the ".env" file,
+which is deliberately kept out of any backup/sharing (via ".gitignore").
+
+
+===============================================================================
+PART 5 - EVERY FILE, WHAT IT DOES, AND HOW IT DOES IT
+===============================================================================
+
+The code is organized into two folders plus a few top-level files:
+
+   bot/   - the brains: Telegram, database, Claude, memory, vocab, prompts
+   gui/   - the desktop control panel
+   (root) - the launcher and helper scripts
+
+Below, each file gets: WHAT it's for, and HOW it pulls it off.
+
+-------------------------------------------------------------------------------
+LAUNCHER & CONFIG
+-------------------------------------------------------------------------------
+
+main.py
+   WHAT: The starting point. Boots the whole app.
+   HOW:  Checks the secrets, opens the database, creates the Claude connection,
+         builds the Telegram listener, and opens the desktop panel. The clever
+         bit: instead of starting the bot in a way that would block everything,
+         it registers the bot's *polling* to start as a background job the moment
+         the panel's engine is up. That way the panel and the bot run together,
+         sharing one *event loop*, one database connection, and one talking stick.
+         On shutdown it stops the bot cleanly and closes the database.
+
+bot/config.py
+   WHAT: The single place for secrets and all the tunable numbers.
+   HOW:  Loads the ".env" file into memory, then exposes plain named values:
+         which Claude models to use, the database path, the buffer size (20),
+         the vocab review intervals ([1,3,7,16,35,70]), the compaction thresholds
+         (compact after 30 messages, in chunks of 10, keep 5 summaries), the
+         bubble timing, and the panel window settings. Its validate() function
+         fails fast with a clear message if a secret is missing.
+
+bot/settings.py
+   WHAT: The per-user, editable persona/language configuration.
+   HOW:  Defines a simple record (a *dataclass*) with fields like target_language,
+         cefr_level, persona_name, personality, etc., with sensible Japanese-
+         learner defaults. It can turn that record into JSON text (to store in the
+         database) and back. Reading back is forgiving: unknown fields are
+         ignored and missing ones get defaults, so the format can grow later
+         without breaking old data.
+
+bot/util.py
+   WHAT: Two tiny time helpers.
+   HOW:  One gives "right now" and one gives "N days from now", both as sortable
+         UTC text timestamps (*ISO-8601*). Everything time-related (review dates,
+         message order) uses these so comparisons are simple string comparisons.
+
+-------------------------------------------------------------------------------
+STORAGE
+-------------------------------------------------------------------------------
+
+bot/db.py
+   WHAT: The filing cabinet. Defines the database shape and every read/write.
+   HOW:  On startup it opens ONE shared connection to the SQLite file, switches
+         on "*WAL*" mode (which lets the read-only viewer peek while the app
+         writes), and creates the four tables if they're missing. Then it offers
+         a library of small, named functions - add a message, fetch the last N
+         messages, save settings, mark onboarded, add/advance/reset vocab, save a
+         summary, rewrite the profile, and so on. Nothing here decides policy;
+         it just stores and fetches. One subtle helper trims the replayed history
+         so it always starts with one of YOUR messages, which the Claude API
+         requires.
+
+-------------------------------------------------------------------------------
+THE AI SIDE
+-------------------------------------------------------------------------------
+
+bot/prompts.py
+   WHAT: Writes the instruction sheets sent to Claude, and defines the exact
+         shape of the answers we expect back.
+   HOW:  It declares four answer "shapes" (using *Pydantic* models) - a
+         conversation reply (bubbles + fumbled vocab), a compaction result
+         (summary + profile), and an aid result (feedback/translation + vocab).
+         Then it has builder functions that stitch your settings, memory, and due
+         words into big text instructions:
+            - build_system_prompt  -> the persona for normal chat ("Prompt A")
+            - build_compaction_prompt -> the memory-compressor ("Prompt B")
+            - build_correct_prompt / build_translate_prompt -> the two buttons
+         It also adjusts how much it explains hard words based on your level
+         (beginners get lots of little translations in parentheses; advanced
+         learners get none).
+
+bot/llm/base.py
+   WHAT: Defines what ANY "AI provider" must be able to do, without saying how.
+   HOW:  It's an *interface* (an abstract class) listing three required abilities:
+         converse (normal reply), compact (compress memory), and aid (correct/
+         translate). This is the seam that would let a local, offline AI be
+         swapped in later - the rest of the app only talks to this interface, not
+         to Claude directly.
+
+bot/llm/claude.py
+   WHAT: The one real AI provider today: Claude.
+   HOW:  Implements the three abilities from the interface by calling Anthropic's
+         SDK. It uses the SDK's "parse" feature, handing Claude the required
+         answer shape so the reply comes back already validated and structured
+         (no fragile guessing about Claude's text). Normal chat and the buttons
+         use the main model; memory compaction uses the cheaper, faster model.
+
+-------------------------------------------------------------------------------
+THE LOGIC (POLICY) LAYER
+-------------------------------------------------------------------------------
+
+bot/conversation.py
+   WHAT: The pipeline - the heart from section 3e. Orchestrates one full turn.
+   HOW:  Its process_turn function takes the talking stick, gathers context
+         (settings, due vocab, profile, summaries, recent messages), builds the
+         instruction sheet, asks the provider for a reply, saves both sides of the
+         exchange, updates vocab, releases the stick, and then schedules memory
+         compaction in the background. Its send_bubbles function sends the reply
+         as separate bubbles with typing dots and human-like pauses. fire_kickoff
+         is the "[START]" first-hello helper.
+
+bot/vocab.py
+   WHAT: The vocabulary brain - pure scheduling math, no AI.
+   HOW:  Turns a stage number into a next-review date using the interval list;
+         files newly fumbled words (a repeat fumble resets to stage 1); fetches
+         which words are "due"; advances a word's stage once it's been used; and
+         provides the add/reset/delete/edit operations the panel calls.
+
+bot/memory.py
+   WHAT: The memory compressor from section 3g.
+   HOW:  Its maybe_compact runs in the background after replies. Under the talking
+         stick, it checks if the buffer is over the threshold; if so it takes the
+         oldest chunk, asks the cheap Claude model (Prompt B) for a summary plus a
+         rewritten profile, saves those, deletes the raw chunk, and trims old
+         summaries. It's written to never crash the app - if compaction fails, it
+         just logs it and moves on.
+
+bot/aids.py
+   WHAT: The Correct and Translate one-off helpers.
+   HOW:  Each loads your settings, builds the right instruction sheet, asks the
+         provider, files any key vocab it returns, and hands back the text for the
+         panel to show in a pop-up. These don't touch the conversation or memory,
+         so they skip the talking stick entirely.
+
+bot/handlers.py
+   WHAT: The Telegram front door - decides what to do with an incoming message.
+   HOW:  It makes sure you exist in the database. If you haven't onboarded yet, it
+         stays silent (the panel handles setup). Otherwise it ignores blanks and
+         commands, shows typing dots, runs your message through the pipeline, and
+         sends back the bubbles. If the pipeline errors, it sends a friendly
+         "try again" instead of crashing.
+
+bot/runtime.py
+   WHAT: The shared clipboard that both hats (bot and panel) reach for.
+   HOW:  Holds three process-wide things set once at startup: the Telegram
+         application, the Claude provider, and - crucially - the single talking
+         stick (*lock*) that serializes every database write across the bot,
+         kickoff, compaction, and panel edits.
+
+-------------------------------------------------------------------------------
+THE CONTROL PANEL
+-------------------------------------------------------------------------------
+
+gui/app.py
+   WHAT: The whole desktop window: onboarding wizard + the four tabs.
+   HOW:  Built with *NiceGUI*. It draws one page that changes depending on state:
+         if nobody has linked Telegram yet, it shows the "tap Start" screen and
+         polls every 1.5s until you link; if linked but not set up, it shows the
+         setup form (and fires the kickoff hello when you finish); once set up, it
+         shows four tabs:
+            Settings - edit persona/language/level anytime.
+            Vocab    - see every saved word with its stage and due date; add,
+                       edit notes, reset, or delete.
+            Memory   - edit the long-term profile (Tier 3) directly, and read the
+                       Tier-2 summaries.
+            History  - the read-only conversation, with the per-message Correct /
+                       Translate buttons.
+         Panel edits that touch memory take the same talking stick the bot uses,
+         so the two never collide.
+
+-------------------------------------------------------------------------------
+TOP-LEVEL HELPERS & CONFIG FILES
+-------------------------------------------------------------------------------
+
+inspect_db.py
+   WHAT: A read-only, plain-text dump of your whole database, for peeking.
+   HOW:  Opens the SQLite file and prints users/settings, table counts, the full
+         history, summaries, and vocab. Only ever reads, so it's safe anytime.
+
+requirements.txt
+   WHAT: The list of outside code libraries the app needs.
+   HOW:  Names them (Telegram library, Anthropic SDK, Pydantic, dotenv, NiceGUI,
+         pywebview) so one install command can fetch them all.
+
+.env  /  .env.example
+   WHAT: Your two secrets (real ones in ".env"; ".env.example" is a blank
+         template you copy).
+   HOW:  ".env" holds TELEGRAM_BOT_TOKEN and ANTHROPIC_API_KEY. The app loads it
+         at startup. The example file is safe to keep around; the real ".env" is
+         hidden from sharing.
+
+.gitignore
+   WHAT: A list of things to keep out of version control / sharing.
+   HOW:  Names the secret file, the database files, caches, etc., so they never
+         get copied out by accident.
+
+bot/__init__.py, bot/llm/__init__.py, gui/__init__.py
+   WHAT: Empty marker files.
+   HOW:  Their mere presence tells Python "this folder is a code package", so the
+         imports like "from bot import db" work.
+
+PROJECT.md, README.md
+   WHAT: The design document and the quick-start notes (not code).
+   HOW:  PROJECT.md is the full, numbered spec every file refers back to (e.g.
+         "PROJECT.md §5.13"). README.md is the short how-to.
+
+
+===============================================================================
+PART 6 - HOW TO RUN IT
+===============================================================================
+
+One-time setup:
+   1. Copy the secret template and fill in your two keys:
+          cp .env.example .env
+      Then edit ".env" and paste in:
+          - TELEGRAM_BOT_TOKEN  (get it from @BotFather in Telegram: send /newbot)
+          - ANTHROPIC_API_KEY   (from https://console.anthropic.com/)
+
+   2. Install the libraries (ideally inside a virtual environment):
+          pip install -r requirements.txt
+
+Every time you want to use it:
+   3. Start the app:
+          python main.py
+      The desktop panel window opens. Follow it: tap Start in Telegram to link,
+      fill in the setup form, and your persona will text you.
+
+Handy extras:
+   - See your data in plain text:      python inspect_db.py
+   - Open the panel in a browser tab instead of a native window (if the window
+     misbehaves):                       GUI_NATIVE=0 python main.py
+
+
+===============================================================================
+PART 7 - JARGON TABLE (ALL THE TECHNICAL WORDS, DEFINED)
+===============================================================================
+
+API
+   "Application Programming Interface." A doorway one program uses to ask another
+   for something. Here, the app uses Claude's API to send a conversation and get a
+   reply back over the internet.
+
+API key
+   A secret password that proves the request to Claude is really yours (and bills
+   your account). Stored in ".env", never in the database.
+
+Anthropic / Claude
+   Anthropic is the company; Claude is its AI. The app sends conversations to
+   Claude to generate the persona's replies.
+
+SDK
+   "Software Development Kit." A ready-made bundle of code that makes talking to a
+   service easy. The app uses Anthropic's Python SDK to reach Claude.
+
+model (Sonnet / Haiku / Opus)
+   A specific version of Claude. Bigger/smarter ones cost more. This app uses a
+   strong model ("claude-sonnet-5") for chatting and a cheap fast one
+   ("claude-haiku-4-5") for the behind-the-scenes memory compression.
+
+max_tokens
+   A cap on how long the AI's answer can be. A *token* is roughly a word-piece.
+
+token (Telegram)
+   NOTE: two different "token" meanings. The Telegram bot token is the secret
+   password that identifies your specific bot to Telegram. (Unrelated to AI
+   tokens above.)
+
+Telegram bot
+   An automated account on the Telegram messaging app that your program controls -
+   it's what texts you.
+
+polling / long polling
+   How the app hears about new messages: it repeatedly asks Telegram's servers
+   "anything new?" in the background, rather than Telegram pushing to it.
+
+BotFather
+   Telegram's official bot for creating bots. You message it "/newbot" to get your
+   bot token.
+
+chat ID / user ID
+   The number Telegram uses to identify your specific conversation. The app uses
+   it as your identity in the database.
+
+polling in the GUI / poll
+   The panel "polls" too - it re-checks the database every 1.5 seconds during the
+   linking step to notice the moment you connect.
+
+asyncio / async / await
+   Python's way of doing many things "at once" without multiple programs - tasks
+   politely take turns on a single worker. It's how the bot and panel coexist.
+
+event loop
+   The single conductor that runs those taking-turns tasks. The bot and panel
+   share ONE event loop.
+
+background task
+   A job started and left to run on its own (e.g. memory compaction) while the
+   main work (replying to you) continues.
+
+lock / mutex / "talking stick" / serialize
+   A "talking stick": only whoever holds it may write to the database, and others
+   wait their turn. This prevents the bot and the panel from clobbering each
+   other's writes. "Serialize" here means "force one-at-a-time", not "save to a
+   file".
+
+pipeline
+   The fixed sequence of steps that turns one incoming message into one reply
+   (gather context -> build prompt -> ask Claude -> save -> send). See 3e.
+
+SQLite
+   A complete database that lives in a single ordinary file - no separate database
+   server to install or run. The app's whole filing cabinet is one .sqlite file.
+
+WAL ("Write-Ahead Logging")
+   A SQLite mode that lets something read the database at the same time something
+   else is writing it - which is why the read-only viewer is safe to run live.
+
+table / row
+   A table is like a spreadsheet tab; a row is one entry in it (one message, one
+   word, one user).
+
+schema
+   The blueprint of the database - which tables exist and what columns they have.
+
+JSON
+   A plain-text format for storing structured data (lists, labeled fields). Your
+   settings are stored as JSON text inside the database.
+
+dataclass
+   A lightweight Python "record" with named fields - used here to hold your
+   settings tidily in code.
+
+Pydantic
+   A Python library that defines the exact shape of data and checks it's valid.
+   Used to describe the structured answers we require from Claude.
+
+structured output
+   Instead of returning loose paragraphs, Claude returns a tidy, labeled package
+   (e.g. a list of bubbles + a list of vocab) that the program can use directly,
+   without fragile text-parsing.
+
+system prompt / prompt
+   The instruction sheet given to the AI before the conversation - who to be, how
+   to behave, what format to answer in. "Prompt A" = the persona instructions;
+   "Prompt B" = the memory-compression instructions.
+
+persona
+   The fictional character the AI plays (name, personality, texting style) - your
+   texting buddy.
+
+onboarding / kickoff
+   Onboarding = the one-time setup form. Kickoff = the persona's automatic first
+   hello right after setup, triggered by a hidden "[START]" message.
+
+CEFR level (A1...C2)
+   A standard scale for language ability, from A1 (beginner) to C2 (near-native).
+   B1-B2 is intermediate. The app pitches its language to your level.
+
+gloss / comprehensible input
+   A gloss is a tiny in-line translation of a hard word, e.g. writing the English
+   in parentheses. "Comprehensible input" is the teaching idea of giving you
+   language just slightly above your level so you can follow and grow. Beginners
+   get many glosses; advanced learners get none.
+
+recast (correction mode)
+   Gently fixing a mistake by echoing it back correctly in passing, the way a
+   friend would, without lecturing. The other modes are explicit "tutor" notes,
+   or "off".
+
+spaced repetition (SRS)
+   A proven study method: review a word at growing intervals (1, 3, 7... days).
+   Get it right and the gap grows; slip and the gap shrinks. Here it runs
+   invisibly by weaving due words back into the chat.
+
+interval / stage
+   The current gap length for a word. Stage 1 = due tomorrow; higher stages =
+   longer gaps.
+
+buffer (Tier 1)
+   The recent, raw, word-for-word messages. Only the last ~20 are replayed to
+   Claude each turn.
+
+summary (Tier 2)
+   A short recap of an older stretch of conversation, kept after the raw messages
+   are dropped.
+
+profile (Tier 3)
+   The long-term list of durable facts about you (name, job, goals...). Rewritten
+   in full during compaction; also editable by hand.
+
+compaction
+   Compressing the oldest raw messages into a summary + updated profile, then
+   deleting those raw messages - so memory stays small but useful.
+
+read-modify-write
+   The pattern used for the profile: read the whole current profile, have the AI
+   revise it, write the whole thing back (rather than only tacking things on).
+
+interface / abstract class / provider
+   A "provider" is whatever supplies AI replies. The interface is a contract
+   listing what any provider must be able to do (converse, compact, aid), without
+   saying how - so Claude today, or a local AI later, can fill the same slot.
+
+NiceGUI
+   The Python toolkit used to build the desktop control panel's screens (forms,
+   tabs, buttons) without writing web code by hand.
+
+pywebview / native window
+   pywebview wraps the panel in a real Mac application window (a "native window")
+   instead of a browser tab. Set GUI_NATIVE=0 to use a browser tab instead.
+
+refreshable
+   A NiceGUI feature: a chunk of the screen that can redraw itself when data
+   changes (e.g. after you add a vocab word), without reloading the page.
+
+dialog / notify
+   Dialog = a pop-up box (used for Correct/Translate results and confirmations).
+   Notify = the little toast message ("Saved!") that briefly appears.
+
+ISO-8601 / UTC
+   ISO-8601 is a standard text format for dates/times (e.g. 2026-08-26T14:30:00).
+   UTC is the global reference time zone. The app stores all times this way so
+   they sort correctly as plain text.
+
+.env / environment variable / dotenv
+   ".env" is a hidden file holding your secrets as name=value lines. "dotenv" is
+   the small library that loads them into the app at startup. An "environment
+   variable" is a setting the program reads from its surroundings.
+
+.gitignore / version control
+   Version control (git) tracks and shares code history. ".gitignore" lists files
+   to deliberately exclude - here, your secrets and your database.
+
+requirements.txt
+   The shopping list of outside libraries the app needs, so one command installs
+   them all.
+
+idempotent
+   "Safe to do more than once." E.g. creating the tables on every startup is
+   idempotent - if they already exist, nothing bad happens.
+
+ChatAction (typing)
+   The Telegram signal that shows the "typing..." dots, used to make the persona
+   feel alive while Claude thinks and between bubbles.
+
+bubble
+   One individual chat message. The persona's reply is often split into several
+   short bubbles sent one after another, like real texting.
+
+===============================================================================
+End of document.
+===============================================================================

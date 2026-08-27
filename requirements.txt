@@ -1,0 +1,8 @@
+python-telegram-bot>=21
+anthropic>=0.70
+openai>=1.40    # only needed if you pick the OpenAI provider (lazy-imported)
+httpx>=0.27     # local (Ollama) provider talks to http://localhost:11434
+pydantic>=2
+python-dotenv>=1.0
+nicegui>=2
+pywebview>=5   # native desktop window for the GUI (set GUI_NATIVE=0 to skip)
