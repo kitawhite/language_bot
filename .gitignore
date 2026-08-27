@@ -8,3 +8,6 @@ __pycache__/
 *.sqlite-*
 /data/
 .DS_Store
+HOW_IT_WORKS.txt
+PROJECT.md
+README.md
