@@ -1,0 +1,1 @@
+Plan to add an emotion factor to the bot. So the bot can hae emotions that change wrt text and time.
